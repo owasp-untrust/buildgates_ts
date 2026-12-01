@@ -20,7 +20,8 @@
     "compiler.example.json"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "check:gates": "tsc -p tsconfig.json && node dist/cli.js --project tsconfig.json --config active-buildgates.json",
+    "build": "npm run check:gates && tsc -p tsconfig.json",
     "test": "npm run build && vitest run --testTimeout 15000",
     "prepack": "npm version patch --no-git-tag-version",
     "postpack": "node ./scripts/rename-packed-artifact.js",

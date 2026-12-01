@@ -75,13 +75,14 @@ JSON values are validated. Invalid JSON, duplicate category file paths, missing 
 ~~~json
 {
   "scripts": {
-    "check:gates": "untrust-buildgates --project tsconfig.json --config active-buildgates.json",
-    "build": "npm run check:gates && tsc -b"
+    "check:gates": "npm run compile && node dist/cli.js --project tsconfig.json --config active-buildgates.json",
+    "compile": "tsc -p tsconfig.json",
+    "build": "npm run check:gates && npm run compile"
   }
 }
 ~~~
 
-The checker evaluates the root TypeScript project and its project-reference graph. Compiler option requirements are checked on each referenced project as well.
+BuildGates compiles its own CLI first, then runs the CLI against the source project. The normal build compiles again after the gate passes, so syntax and type errors are reported before source-rule diagnostics and the emitted package reflects the checked source. The checker evaluates the root TypeScript project and its project-reference graph. Compiler option requirements are checked on each referenced project as well.
 
 `UBGSEC0001` has one narrow escape hatch:
 

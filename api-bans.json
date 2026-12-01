@@ -1,0 +1,6 @@
+{
+  "forbidCalls": true,
+  "forbidImports": true,
+  "forbiddenCalls": [],
+  "forbiddenImports": []
+}
