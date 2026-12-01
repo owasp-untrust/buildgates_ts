@@ -1,4 +1,6 @@
 {
+  "requireExplicitLocalTypes": true,
+  "requireTryMethodResults": true,
   "interfaceFieldPerLine": true,
   "requireQualifiedTypeofAlias": true,
   "requireDefineTypesReturnTypeAlias": true,
@@ -14,5 +16,10 @@
   "disallowStringLiteralVariableTypes": true,
   "disallowInlineLiteralUnionVariableTypes": true,
   "requireTopLevelImports": true,
-  "requireModuleLevelFunctions": true
+  "requireModuleLevelFunctions": true,
+  "maxLocalArrowLines": 4,
+  "maxEventListenerArrowLines": 7,
+  "disallowChainedTernaries": true,
+  "disallowDuplicateArrowTypeAnnotations": true,
+  "preferInterfacesForObjectTypes": true
 }

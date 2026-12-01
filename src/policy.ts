@@ -1,3 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
+import { parseApiBans } from "./policies/api-bans.js";
+import { parseCleanCode } from "./policies/clean-code.js";
+import { parseCompiler } from "./policies/compiler.js";
+import { parseLogging } from "./policies/logging.js";
+import { parseSecurity } from "./policies/security.js";
+
 export interface ForbiddenImportRule {
   readonly module: string;
   readonly message: string;
@@ -15,6 +23,15 @@ export interface BuildGatesPolicy {
   readonly memberPrefix: string;
   readonly requireStrictNullChecks: boolean;
   readonly requireExactOptionalPropertyTypes: boolean;
+  readonly forbidCalls: boolean;
+  readonly forbidImports: boolean;
+  readonly requireNullishJustification: boolean;
+  readonly enforceMemberState: boolean;
+  readonly disallowDynamicObjectAccess: boolean;
+  readonly disallowObjectComposition: boolean;
+  readonly requireMapInsteadOfRecord: boolean;
+  readonly requireExplicitLocalTypes: boolean;
+  readonly requireTryMethodResults: boolean;
   readonly interfaceFieldPerLine: boolean;
   readonly requireQualifiedTypeofAlias: boolean;
   readonly requireDefineTypesReturnTypeAlias: boolean;
@@ -25,13 +42,20 @@ export interface BuildGatesPolicy {
   readonly requireTestsUnderTestDirectory: boolean;
   readonly requireTestOnlyTypesInsideTests: boolean;
   readonly requireTypeAliasSuffixT: boolean;
-  readonly requireMapInsteadOfRecord: boolean;
   readonly requireTypeScriptSources: boolean;
   readonly requireTestDirectoriesAdjacentToSource: boolean;
   readonly disallowStringLiteralVariableTypes: boolean;
   readonly disallowInlineLiteralUnionVariableTypes: boolean;
   readonly requireTopLevelImports: boolean;
   readonly requireModuleLevelFunctions: boolean;
+  readonly maxLocalArrowLines: number;
+  readonly maxEventListenerArrowLines: number;
+  readonly disallowChainedTernaries: boolean;
+  readonly disallowDuplicateArrowTypeAnnotations: boolean;
+  readonly preferInterfacesForObjectTypes: boolean;
+  readonly requireCatchFirstLogging: boolean;
+  readonly requireLoggedThrows: boolean;
+  readonly requireLoggedFetch: boolean;
   readonly forbiddenImports: readonly ForbiddenImportRule[];
   readonly forbiddenCalls: readonly ForbiddenCallRule[];
 }
@@ -71,6 +95,15 @@ export const defaultPolicy: BuildGatesPolicy = {
   memberPrefix: "",
   requireStrictNullChecks: false,
   requireExactOptionalPropertyTypes: false,
+  forbidCalls: true,
+  forbidImports: true,
+  requireNullishJustification: true,
+  enforceMemberState: true,
+  disallowDynamicObjectAccess: true,
+  disallowObjectComposition: true,
+  requireMapInsteadOfRecord: true,
+  requireExplicitLocalTypes: true,
+  requireTryMethodResults: true,
   interfaceFieldPerLine: true,
   requireQualifiedTypeofAlias: true,
   requireDefineTypesReturnTypeAlias: true,
@@ -81,102 +114,78 @@ export const defaultPolicy: BuildGatesPolicy = {
   requireTestsUnderTestDirectory: true,
   requireTestOnlyTypesInsideTests: true,
   requireTypeAliasSuffixT: true,
-  requireMapInsteadOfRecord: true,
   requireTypeScriptSources: true,
   requireTestDirectoriesAdjacentToSource: true,
   disallowStringLiteralVariableTypes: true,
   disallowInlineLiteralUnionVariableTypes: true,
   requireTopLevelImports: true,
   requireModuleLevelFunctions: true,
+  maxLocalArrowLines: 4,
+  maxEventListenerArrowLines: 7,
+  disallowChainedTernaries: true,
+  disallowDuplicateArrowTypeAnnotations: true,
+  preferInterfacesForObjectTypes: true,
+  requireCatchFirstLogging: true,
+  requireLoggedThrows: true,
+  requireLoggedFetch: true,
   forbiddenImports: [],
   forbiddenCalls: defaultForbiddenCalls
 };
 
-export function parsePolicy(text: string): BuildGatesPolicy {
-  const candidate: unknown = JSON.parse(text);
-  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
-    throw new Error("BuildGates policy must be a JSON object.");
-  }
-  const value = candidate as Record<string, unknown>;
-  return {
-    minimumJustificationCharacters: positiveInteger(value.minimumJustificationCharacters, defaultPolicy.minimumJustificationCharacters),
-    nullishJustificationMarker: nonEmptyString(value.nullishJustificationMarker, defaultPolicy.nullishJustificationMarker),
-    memberPrefix: stringValue(value.memberPrefix, defaultPolicy.memberPrefix),
-    requireStrictNullChecks: booleanValue(value.requireStrictNullChecks, defaultPolicy.requireStrictNullChecks),
-    requireExactOptionalPropertyTypes: booleanValue(value.requireExactOptionalPropertyTypes, defaultPolicy.requireExactOptionalPropertyTypes),
-    interfaceFieldPerLine: defaultPolicy.interfaceFieldPerLine,
-    requireQualifiedTypeofAlias: defaultPolicy.requireQualifiedTypeofAlias,
-    requireDefineTypesReturnTypeAlias: defaultPolicy.requireDefineTypesReturnTypeAlias,
-    requireDefineTypesFieldAlias: defaultPolicy.requireDefineTypesFieldAlias,
-    disallowBareFlagName: defaultPolicy.disallowBareFlagName,
-    disallowBooleanFields: defaultPolicy.disallowBooleanFields,
-    requireTestCaseModules: defaultPolicy.requireTestCaseModules,
-    requireTestsUnderTestDirectory: defaultPolicy.requireTestsUnderTestDirectory,
-    requireTestOnlyTypesInsideTests: defaultPolicy.requireTestOnlyTypesInsideTests,
-    requireTypeAliasSuffixT: defaultPolicy.requireTypeAliasSuffixT,
-    requireMapInsteadOfRecord: defaultPolicy.requireMapInsteadOfRecord,
-    requireTypeScriptSources: defaultPolicy.requireTypeScriptSources,
-    requireTestDirectoriesAdjacentToSource: defaultPolicy.requireTestDirectoriesAdjacentToSource,
-    disallowStringLiteralVariableTypes: defaultPolicy.disallowStringLiteralVariableTypes,
-    disallowInlineLiteralUnionVariableTypes: defaultPolicy.disallowInlineLiteralUnionVariableTypes,
-    requireTopLevelImports: defaultPolicy.requireTopLevelImports,
-    requireModuleLevelFunctions: defaultPolicy.requireModuleLevelFunctions,
-    forbiddenImports: importRules(value.forbiddenImports),
-    forbiddenCalls: [...defaultForbiddenCalls, ...callRules(value.forbiddenCalls)]
+export function parseManifest(manifestPath: string): BuildGatesPolicy {
+  const manifest: unknown = parseCategoryJson(fs.readFileSync(manifestPath, "utf8"), manifestPath);
+  const root: Record<string, unknown> = objectValue(manifest, manifestPath);
+  const categoryNames: readonly string[] = ["apiBans", "security", "cleanCode", "logging", "compiler"];
+  rejectUnknown(root, categoryNames, manifestPath);
+  const policyPath = (categoryName: string): string => {
+    const configuredPath: unknown = root[categoryName];
+    if (typeof configuredPath !== "string" || configuredPath.trim().length === 0) throw new Error(manifestPath + ": missing non-empty file path for category '" + categoryName + "'.");
+    return path.resolve(path.dirname(manifestPath), configuredPath);
   };
+  const apiPath: string = policyPath("apiBans");
+  const securityPath: string = policyPath("security");
+  const cleanCodePath: string = policyPath("cleanCode");
+  const loggingPath: string = policyPath("logging");
+  const compilerPath: string = policyPath("compiler");
+  const uniquePaths: Set<string> = new Set([apiPath, securityPath, cleanCodePath, loggingPath, compilerPath].map((filePath: string) => filePath.toLowerCase()));
+  if (uniquePaths.size !== categoryNames.length) throw new Error(manifestPath + ": each diagnostic category must reference its own JSON file.");
+  const base: BuildGatesPolicy = {
+    ...defaultPolicy,
+    ...parseSecurity(readJson(securityPath), securityPath),
+    ...parseCleanCode(readJson(cleanCodePath), cleanCodePath),
+    ...parseLogging(readJson(loggingPath), loggingPath),
+    ...parseCompiler(readJson(compilerPath), compilerPath),
+    ...parseApiBans(readJson(apiPath), apiPath)
+  };
+  return base;
 }
 
-export function parseCleanCodePolicy(text: string, policy: BuildGatesPolicy): BuildGatesPolicy {
-  const candidate: unknown = JSON.parse(text);
-  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) throw new Error("Clean-code policy must be a JSON object.");
-  const value = candidate as Record<string, unknown>;
-  if (value.interfaceFieldPerLine !== undefined && typeof value.interfaceFieldPerLine !== "boolean") throw new Error("cleanCode.json: interfaceFieldPerLine must be a boolean.");
-  if (value.requireQualifiedTypeofAlias !== undefined && typeof value.requireQualifiedTypeofAlias !== "boolean") throw new Error("cleanCode.json: requireQualifiedTypeofAlias must be a boolean.");
-  if (value.requireDefineTypesReturnTypeAlias !== undefined && typeof value.requireDefineTypesReturnTypeAlias !== "boolean") throw new Error("cleanCode.json: requireDefineTypesReturnTypeAlias must be a boolean.");
-  if (value.requireDefineTypesFieldAlias !== undefined && typeof value.requireDefineTypesFieldAlias !== "boolean") throw new Error("cleanCode.json: requireDefineTypesFieldAlias must be a boolean.");
-  if (value.disallowBareFlagName !== undefined && typeof value.disallowBareFlagName !== "boolean") throw new Error("cleanCode.json: disallowBareFlagName must be a boolean.");
-  if (value.disallowBooleanFields !== undefined && typeof value.disallowBooleanFields !== "boolean") throw new Error("cleanCode.json: disallowBooleanFields must be a boolean.");
-  if (value.requireTestCaseModules !== undefined && typeof value.requireTestCaseModules !== "boolean") throw new Error("cleanCode.json: requireTestCaseModules must be a boolean.");
-  if (value.requireTestsUnderTestDirectory !== undefined && typeof value.requireTestsUnderTestDirectory !== "boolean") throw new Error("cleanCode.json: requireTestsUnderTestDirectory must be a boolean.");
-  if (value.requireTestOnlyTypesInsideTests !== undefined && typeof value.requireTestOnlyTypesInsideTests !== "boolean") throw new Error("cleanCode.json: requireTestOnlyTypesInsideTests must be a boolean.");
-  if (value.requireTypeAliasSuffixT !== undefined && typeof value.requireTypeAliasSuffixT !== "boolean") throw new Error("cleanCode.json: requireTypeAliasSuffixT must be a boolean.");
-  if (value.requireMapInsteadOfRecord !== undefined && typeof value.requireMapInsteadOfRecord !== "boolean") throw new Error("cleanCode.json: requireMapInsteadOfRecord must be a boolean.");
-  if (value.requireTypeScriptSources !== undefined && typeof value.requireTypeScriptSources !== "boolean") throw new Error("cleanCode.json: requireTypeScriptSources must be a boolean.");
-  if (value.requireTestDirectoriesAdjacentToSource !== undefined && typeof value.requireTestDirectoriesAdjacentToSource !== "boolean") throw new Error("cleanCode.json: requireTestDirectoriesAdjacentToSource must be a boolean.");
-  if (value.disallowStringLiteralVariableTypes !== undefined && typeof value.disallowStringLiteralVariableTypes !== "boolean") throw new Error("cleanCode.json: disallowStringLiteralVariableTypes must be a boolean.");
-  if (value.disallowInlineLiteralUnionVariableTypes !== undefined && typeof value.disallowInlineLiteralUnionVariableTypes !== "boolean") throw new Error("cleanCode.json: disallowInlineLiteralUnionVariableTypes must be a boolean.");
-  if (value.requireTopLevelImports !== undefined && typeof value.requireTopLevelImports !== "boolean") throw new Error("cleanCode.json: requireTopLevelImports must be a boolean.");
-  if (value.requireModuleLevelFunctions !== undefined && typeof value.requireModuleLevelFunctions !== "boolean") throw new Error("cleanCode.json: requireModuleLevelFunctions must be a boolean.");
-  return { ...policy, interfaceFieldPerLine: booleanValue(value.interfaceFieldPerLine, policy.interfaceFieldPerLine), requireQualifiedTypeofAlias: booleanValue(value.requireQualifiedTypeofAlias, policy.requireQualifiedTypeofAlias), requireDefineTypesReturnTypeAlias: booleanValue(value.requireDefineTypesReturnTypeAlias, policy.requireDefineTypesReturnTypeAlias), requireDefineTypesFieldAlias: booleanValue(value.requireDefineTypesFieldAlias, policy.requireDefineTypesFieldAlias), disallowBareFlagName: booleanValue(value.disallowBareFlagName, policy.disallowBareFlagName), disallowBooleanFields: booleanValue(value.disallowBooleanFields, policy.disallowBooleanFields), requireTestCaseModules: booleanValue(value.requireTestCaseModules, policy.requireTestCaseModules), requireTestsUnderTestDirectory: booleanValue(value.requireTestsUnderTestDirectory, policy.requireTestsUnderTestDirectory), requireTestOnlyTypesInsideTests: booleanValue(value.requireTestOnlyTypesInsideTests, policy.requireTestOnlyTypesInsideTests), requireTypeAliasSuffixT: booleanValue(value.requireTypeAliasSuffixT, policy.requireTypeAliasSuffixT), requireMapInsteadOfRecord: booleanValue(value.requireMapInsteadOfRecord, policy.requireMapInsteadOfRecord), requireTypeScriptSources: booleanValue(value.requireTypeScriptSources, policy.requireTypeScriptSources), requireTestDirectoriesAdjacentToSource: booleanValue(value.requireTestDirectoriesAdjacentToSource, policy.requireTestDirectoriesAdjacentToSource), disallowStringLiteralVariableTypes: booleanValue(value.disallowStringLiteralVariableTypes, policy.disallowStringLiteralVariableTypes), disallowInlineLiteralUnionVariableTypes: booleanValue(value.disallowInlineLiteralUnionVariableTypes, policy.disallowInlineLiteralUnionVariableTypes), requireTopLevelImports: booleanValue(value.requireTopLevelImports, policy.requireTopLevelImports), requireModuleLevelFunctions: booleanValue(value.requireModuleLevelFunctions, policy.requireModuleLevelFunctions) };
+export function parseCleanCodePolicy(text: string, basePolicy: BuildGatesPolicy = defaultPolicy): BuildGatesPolicy {
+  return { ...basePolicy, ...parseCleanCode(text, "clean-code.json", false) };
 }
 
-function positiveInteger(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
+function readJson(filePath: string): string {
+  return fs.readFileSync(filePath, "utf8");
 }
-function stringValue(value: unknown, fallback: string): string {
-  return typeof value === "string" ? value : fallback;
+export function parseCategoryJson(text: string, label: string): unknown {
+  try { return JSON.parse(text) as unknown; }
+  catch (error: unknown) { throw new Error(label + ": invalid JSON: " + (error instanceof Error ? error.message : String(error))); }
 }
-function nonEmptyString(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.trim().length > 0 ? value : fallback;
+export function objectValue(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(label + ": expected a JSON object.");
+  return value as Record<string, unknown>;
 }
-function booleanValue(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
+export function rejectUnknown(value: Record<string, unknown>, allowed: readonly string[], label: string): void {
+  const unknown: string[] = Object.keys(value).filter((key: string) => !allowed.includes(key));
+  if (unknown.length > 0) throw new Error(label + ": unknown field(s): " + unknown.join(", ") + ".");
 }
-function importRules(value: unknown): readonly ForbiddenImportRule[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap(item => {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) return [];
-    const rule = item as Record<string, unknown>;
-    if (typeof rule.module !== "string" || typeof rule.message !== "string" || rule.module.length === 0 || rule.message.length === 0) return [];
-    const allowPaths = Array.isArray(rule.allowPaths) && rule.allowPaths.every(path => typeof path === "string") ? rule.allowPaths as string[] : undefined;
-    return [{ module: rule.module, message: rule.message, ...(allowPaths === undefined ? {} : { allowPaths }) }];
-  });
+export function readBoolean(value: Record<string, unknown>, key: string, label: string): boolean {
+  if (value[key] === undefined) throw new Error(label + ": missing required field '" + key + "'.");
+  if (typeof value[key] !== "boolean") throw new Error(label + ": " + key + " must be a boolean.");
+  return value[key] as boolean;
 }
-function callRules(value: unknown): readonly ForbiddenCallRule[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap(item => {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) return [];
-    const rule = item as Record<string, unknown>;
-    return typeof rule.symbol === "string" && typeof rule.message === "string" && rule.symbol.length > 0 && rule.message.length > 0 ? [{ symbol: rule.symbol, message: rule.message }] : [];
-  });
+export function readPositiveInteger(value: Record<string, unknown>, key: string, label: string): number {
+  if (value[key] === undefined) throw new Error(label + ": missing required field '" + key + "'.");
+  if (typeof value[key] !== "number" || !Number.isInteger(value[key]) || value[key] <= 0) throw new Error(label + ": " + key + " must be a positive integer.");
+  return value[key] as number;
 }

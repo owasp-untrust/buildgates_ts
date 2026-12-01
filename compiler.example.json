@@ -1,0 +1,4 @@
+{
+  "requireStrictNullChecks": false,
+  "requireExactOptionalPropertyTypes": false
+}

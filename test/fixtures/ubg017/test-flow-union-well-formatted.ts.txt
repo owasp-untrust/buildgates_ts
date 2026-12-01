@@ -1,3 +1,4 @@
+// Compact variants stay on one line when they fit; longer variants use one field per indented line.
 type TestFlow = unknown;
 
 type TestFlowLoadStateT =

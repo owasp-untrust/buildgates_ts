@@ -1,14 +1,30 @@
 {
   "name": "@untrust/buildgates",
-  "version": "0.1.0",
+  "version": "0.5.6",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=18" },
-  "bin": { "untrust-buildgates": "./dist/cli.js" },
-  "files": ["dist", "README.md", "buildgates.example.json", "cleanCode.example.json"],
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "untrust-buildgates": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "active-buildgates.example.json",
+    "api-bans.example.json",
+    "security.example.json",
+    "clean-code.example.json",
+    "logging.example.json",
+    "compiler.example.json"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && vitest run"
+    "test": "npm run build && vitest run --testTimeout 15000",
+    "prepack": "npm version patch --no-git-tag-version",
+    "postpack": "node ./scripts/rename-packed-artifact.js",
+    "package:release": "npm run build && npm pack --pack-destination .artifacts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

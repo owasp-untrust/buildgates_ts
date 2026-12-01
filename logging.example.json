@@ -1,0 +1,5 @@
+{
+  "requireCatchFirstLogging": true,
+  "requireLoggedThrows": true,
+  "requireLoggedFetch": true
+}
