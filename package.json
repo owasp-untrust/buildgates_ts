@@ -5,7 +5,7 @@
   "type": "module",
   "engines": { "node": ">=18" },
   "bin": { "untrust-buildgates": "./dist/cli.js" },
-  "files": ["dist", "README.md", "buildgates.example.json"],
+  "files": ["dist", "README.md", "buildgates.example.json", "cleanCode.example.json"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && vitest run"
@@ -16,4 +16,3 @@
     "vitest": "^3.2.0"
   }
 }
-

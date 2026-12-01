@@ -1,0 +1,23 @@
+type TestFlow = unknown;
+
+type TestFlowLoadStateT =
+  | { readonly status: 'idle' }
+  | {
+      readonly status: 'loading';
+      readonly identity: string;
+    }
+  | {
+      readonly status: 'ready';
+      readonly identity: string;
+      readonly flow: TestFlow;
+    }
+  | {
+      readonly status: 'unavailable';
+      readonly identity: string;
+      readonly reason: string;
+    }
+  | {
+      readonly status: 'error';
+      readonly identity: string;
+      readonly reason: string;
+    };
