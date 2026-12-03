@@ -1,0 +1,25 @@
+interface Request {
+  type: "scan" | "chat" | "cancel";
+  id: string;
+  projectName?: string;
+  scanPath?: string;
+  prompt?: string;
+  targetId?: string;
+}
+
+interface ScanRequest extends Request {
+  type: "scan";
+  projectName: string;
+  scanPath: string;
+}
+
+interface ChatRequest extends Request {
+  type: "chat";
+  projectName: string;
+  prompt: string;
+}
+
+interface CancelRequest extends Request {
+  type: "cancel";
+  targetId: string;
+}

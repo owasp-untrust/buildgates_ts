@@ -1,0 +1,13 @@
+{
+  "nullishSupersetType": "This type combines distinct variants. Replace it with a meaningful hierarchy and discriminated union: keep only genuinely shared properties in base types, add named bases for shared subsets, and declare variant-specific properties only on applicable concrete variants.",
+  "testCaseLifecycleSuite": "Register test cases from one-test *.case.* modules; lifecycle *.test.* suites must not declare test cases directly.",
+  "testCaseExactlyOne": "A test case module must register exactly one test case.",
+  "testCaseMetadataMissing": "Export TEST_CASE_METADATA with a non-empty title, prompt provenance, and a testType that identifies how this test is exercised.",
+  "testCaseMetadataInvalid": "TEST_CASE_METADATA must contain a non-empty title and a prompt history array; history entries require when and text.",
+  "testTypeGuidance": "Set TEST_CASE_METADATA.testType to one supported category: 'webapi' for HTTP or Web API request/response sequences; 'internalApi' for direct calls to internal classes or APIs; 'playwright' for browser UI automation; 'vscodeApiMock' for mocked VS Code API behavior; or 'vscodeHostIntegration' for isolated VS Code Extension Host integration tests. Choose the category matching the system boundary and driver the test actually exercises.",
+  "testCaseMetadataTitle": "Pass TEST_CASE_METADATA.title as the test title so prompt provenance is attached to the registered test.",
+  "testCaseExportedRegistration": "Register the test from an exported function so a lifecycle suite can import it after shared setup is declared.",
+  "testPromptHistoryEntryOneLine": "Keep each prompt history entry on one line.",
+  "inlineObjectTypeNamedInterface": "Keep inline object types within 60 characters. For a longer object shape, define a specific named interface and use it in the annotation.",
+  "testAssertionSimpleValues": "Keep test assertions to constants, variables, and zero-argument method calls. Assign a computed result to a local const with a meaningful name before asserting it."
+}

@@ -418,11 +418,11 @@ const derived = {
   });
 
   it('defaults the clean-code rule to on, validates the setting, and supports disabling it', () => {
-    expect(defaultPolicy.requireModuleLevelFunctions).toBe(true);
-    expect(parseCleanCodePolicy('{}', defaultPolicy).requireModuleLevelFunctions).toBe(true);
+    expect(defaultPolicy.requireModuleLevelFunctions).toBe("enabled");
+    expect(parseCleanCodePolicy('{}', defaultPolicy).requireModuleLevelFunctions).toBe("enabled");
     expect(parseCleanCodePolicy('{}', defaultPolicy).maxLocalArrowLines).toBe(4);
     expect(parseCleanCodePolicy('{}', defaultPolicy).maxEventListenerArrowLines).toBe(7);
-    expect(parseCleanCodePolicy('{"requireModuleLevelFunctions":false}', defaultPolicy).requireModuleLevelFunctions).toBe(false);
+    expect(parseCleanCodePolicy('{"requireModuleLevelFunctions":false}', defaultPolicy).requireModuleLevelFunctions).toBe("disabled");
     expect(() => parseCleanCodePolicy('{"requireModuleLevelFunctions":"false"}', defaultPolicy)).toThrow();
 
     const source: string = `// This function verifies that disabling the configurable rule suppresses an otherwise valid extraction finding.

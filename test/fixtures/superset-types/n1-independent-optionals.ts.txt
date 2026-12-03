@@ -1,0 +1,6 @@
+interface UserPreferences {
+  theme?: string;
+  language?: string;
+  fontSize?: number;
+  notifications?: boolean;
+}

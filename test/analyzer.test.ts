@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import ts from "typescript";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeCompilerOptions, analyzeProgram, analyzeTestDirectories, type GateDiagnostic } from "../src/analyzer.js";
 import { defaultPolicy, parseCleanCodePolicy, parseManifest } from "../src/policy.js";
 
@@ -73,8 +73,8 @@ describe("BuildGates", () => {
 
   it("defaults new clean-code switches to on and rejects invalid setting types", () => {
     const policy = parseCleanCodePolicy('{}', defaultPolicy);
-    expect([policy.requireDefineTypesFieldAlias, policy.disallowBareFlagName, policy.disallowBooleanFields, policy.requireTestCaseModules, policy.requireTestsUnderTestDirectory, policy.requireTestOnlyTypesInsideTests, policy.requireTypeAliasSuffixT, policy.requireTypeScriptSources, policy.requireTestDirectoriesAdjacentToSource, policy.disallowStringLiteralVariableTypes, policy.disallowInlineLiteralUnionVariableTypes, policy.requireTopLevelImports, policy.disallowChainedTernaries, policy.disallowDuplicateArrowTypeAnnotations, policy.preferInterfacesForObjectTypes]).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]);
-    for (const key of ['requireDefineTypesFieldAlias', 'disallowBareFlagName', 'disallowBooleanFields', 'requireTestCaseModules', 'requireTestsUnderTestDirectory', 'requireTestOnlyTypesInsideTests', 'requireTypeAliasSuffixT', 'requireTypeScriptSources', 'requireTestDirectoriesAdjacentToSource', 'disallowStringLiteralVariableTypes', 'disallowInlineLiteralUnionVariableTypes', 'requireTopLevelImports', 'disallowChainedTernaries', 'disallowDuplicateArrowTypeAnnotations', 'preferInterfacesForObjectTypes']) expect(() => parseCleanCodePolicy(JSON.stringify({ [key]: 'false' }), defaultPolicy)).toThrow();
+    expect([policy.requireDefineTypesFieldAlias, policy.disallowBareFlagName, policy.disallowBooleanFields, policy.requireTestCaseModules, policy.requireTestsUnderTestDirectory, policy.requireTestOnlyTypesInsideTests, policy.requireTypeAliasSuffixT, policy.requireTypeScriptSources, policy.requireTestDirectoriesAdjacentToSource, policy.disallowStringLiteralVariableTypes, policy.disallowInlineLiteralUnionVariableTypes, policy.requireTopLevelImports, policy.disallowChainedTernaries, policy.disallowDuplicateArrowTypeAnnotations, policy.preferInterfacesForObjectTypes, policy.requireSimpleTestAssertionValues]).toEqual(Array.from({ length: 16 }, () => "enabled"));
+    for (const key of ['requireDefineTypesFieldAlias', 'disallowBareFlagName', 'disallowBooleanFields', 'requireTestCaseModules', 'requireTestsUnderTestDirectory', 'requireTestOnlyTypesInsideTests', 'requireTypeAliasSuffixT', 'requireTypeScriptSources', 'requireTestDirectoriesAdjacentToSource', 'disallowStringLiteralVariableTypes', 'disallowInlineLiteralUnionVariableTypes', 'requireTopLevelImports', 'disallowChainedTernaries', 'disallowDuplicateArrowTypeAnnotations', 'preferInterfacesForObjectTypes', 'requireSimpleTestAssertionValues']) expect(() => parseCleanCodePolicy(JSON.stringify({ [key]: 'false' }), defaultPolicy)).toThrow();
   });
 
   it("rejects literal and inline literal-union variable annotations while accepting named aliases", () => {
@@ -138,6 +138,124 @@ describe("BuildGates", () => {
     expect(analyze(source).filter(item => item.code === "UBGCC0021")).toHaveLength(1);
   });
 
+  it("requires assertion values to be constants, variables, or zero-argument method calls", () => {
+    // Assertion arguments should report results, not perform work; evaluate parameterized calls first and give the result a meaningful local name.
+    const source = `function verify(generator: Generator, noRelatedContext: Context): void {
+  assert.strictEqual(
+    generator.generate("my-project", noRelatedContext, "Explain this."),
+    "This is a question about the code in project my-project. You are required to analyze only. No code changes!\\n\\nExplain this."
+  );
+}`;
+    const messageFile: Record<string, string> = JSON.parse(fs.readFileSync(path.resolve("messages.json"), "utf8")) as Record<string, string>;
+    const guidance: string | undefined = messageFile["testAssertionSimpleValues"];
+    expect(guidance).toBeDefined();
+    const diagnostics: GateDiagnostic[] = analyze(source).filter(item => item.code === "UBGCC0023");
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.message).toBe(guidance);
+    expect(guidance).toContain("local const");
+  });
+
+  it("uses configurable assertion function patterns with exact and wildcard matches", () => {
+    // Projects can name their test assertion helpers; glob patterns cover namespaces such as assert.* and prefixed helpers such as assertExists.
+    const source = `function verify(generator: Generator): void {
+  expect(generator.generate("project"));
+  assert.strictEqual(generator.generate("project"), "expected");
+  assertExists(generator.generate("project"));
+  checkValue(generator.generate("project"));
+}`;
+    const defaultDiagnostics: GateDiagnostic[] = analyze(source).filter(item => item.code === "UBGCC0023");
+    expect(defaultDiagnostics).toHaveLength(3);
+    const customPolicy = parseCleanCodePolicy('{"testAssertionFunctions":["check*"]}', defaultPolicy);
+    const customDiagnostics: GateDiagnostic[] = analyze(source, customPolicy).filter(item => item.code === "UBGCC0023");
+    expect(customDiagnostics).toHaveLength(1);
+    expect(() => parseCleanCodePolicy('{"testAssertionFunctions":["", 7]}', defaultPolicy)).toThrow();
+  });
+
+  it("allows assertion arguments with member access only", () => {
+    // Reading a fixed member is already a value; it performs no work while the assertion is being evaluated.
+    const source: string = assertionTestFile("assertExists(article.path);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toEqual([]);
+  });
+
+  it("allows one single-argument module function inside an assertion", () => {
+    // A single module-level computation with one explicit input remains readable and bounded at the assertion site.
+    const source: string = assertionTestFile("assert.equal(isSafeTestFlowPath('source project/cases/sample case.flow.json'), true);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toEqual([]);
+  });
+
+  it("allows one single-argument static function inside an assertion", () => {
+    // Static functions are explicit class-level operations and follow the same single-call allowance as module-level functions.
+    const source: string = assertionTestFile("assert.equal(TestFlowPath.isSafe('source project/cases/sample case.flow.json'), true);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toEqual([]);
+  });
+
+  it("allows assertion arguments made from member access", () => {
+    // Comparing two already available member values does not hide additional function execution.
+    const source: string = assertionTestFile("assert.notStrictEqual(api.token, oldToken);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toEqual([]);
+  });
+
+  it("allows instanceof checks in assertion arguments", () => {
+    // instanceof is a direct type check, not a function call hidden inside the assertion.
+    const source: string = assertionTestFile("assert(packageModel instanceof ApiPackage);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toEqual([]);
+  });
+
+  it("allows zero-argument calls inside an expect value", () => {
+    // Zero-argument accessors are permitted because they do not embed caller-controlled work in the assertion.
+    const source: string = assertionTestFile("expect(myState.getValue()).toBe(20);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toEqual([]);
+  });
+
+  it("rejects a second parameterized method call inside an expect value", () => {
+    // One module-level single-argument call is allowed, but chaining a second parameterized method obscures the asserted computation.
+    const source: string = assertionTestFile("expect(readPublishedSkill(key).archive.equals(skill.archive)).toBe(true);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toHaveLength(1);
+  });
+
+  it("allows one module-level single-argument call followed by member access", () => {
+    // A single named lookup followed only by member access keeps the computed assertion value easy to identify.
+    const source: string = assertionTestFile("expect(readPublishedSkill(key).archive).toEqual(skill.archive);");
+    expect(analyze(source).filter(item => item.code === "UBGCC0023")).toEqual([]);
+  });
+
+  it("rejects a test assertion that directly invokes a module function with several arguments", () => {
+    // A helper call with multiple inputs performs too much work inside the assertion; store its result in a named local before asserting.
+    const source: string = `${assertionTestFile("expect(buildChatPromptOptions(workspaces, selectedFolders, selectedFoldersForAI, projectName)).toEqual({ cwd: 'C:/work/two' });")}
+function buildChatPromptOptions(workspaces: string[], selectedFolders: string[], selectedFoldersForAI: string[], projectName: string): object {
+  return { cwd: projectName };
+}`;
+    const diagnostics: GateDiagnostic[] = analyze(source).filter(item => item.code === "UBGCC0023");
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it("requires named interfaces for long anonymous object types in variable annotations", () => {
+    // Short structural shapes can stay inline; longer shapes deserve a reusable, named contract that readers can identify.
+    const source = `export const TEST_CASE_METADATA: {
+  testType?: 'webapi' | 'internalApi' | 'playwright' | 'vscodeApiMock' | 'vscodeHostIntegration';
+  title: string;
+  prompt: {
+    availability: string;
+    history: { when: string; text: string }[] };
+} = {
+  title: 'closes the class context menu on an outside click without selecting the clicked class',
+  testType: 'playwright',
+  prompt: {
+    availability: 'available',
+    history: [
+      { when: '2026/11/25 00:00', text: 'Add a visual test that clicking outside an open class context menu closes it without allowing the click to activate the class underneath.' },
+    ],
+  },
+};`;
+    const messageFile: Record<string, string> = JSON.parse(fs.readFileSync(path.resolve("messages.json"), "utf8")) as Record<string, string>;
+    const guidance: string | undefined = messageFile["inlineObjectTypeNamedInterface"];
+    expect(guidance).toBeDefined();
+    const diagnostics: GateDiagnostic[] = analyze(source).filter(item => item.code === "UBGCC0022");
+    expect(diagnostics).toHaveLength(2);
+    expect(diagnostics.every(item => item.message === guidance)).toBe(true);
+    expect(guidance).toContain("named interface");
+  });
+
   it("keeps type aliases for unions, intersections, tuples, functions, primitives, and computed object types", () => {
     // Aliases remain appropriate for forms that are not a single fixed-field interface declaration.
     const source = "type StringT = string; type StatusT = 'ready' | 'failed'; type CombinedT = { readonly id: string } & { readonly name: string }; type PairT = readonly [string, number]; type HandlerT = (value: string) => void; type PartialT<T> = Partial<T>; type IndexedT<T> = T[keyof T]; type ConditionalT<T> = T extends string ? string : number; type MappedT<T> = { [K in keyof T]: T[K] };";
@@ -145,12 +263,12 @@ describe("BuildGates", () => {
   });
 
   it("requires test-only interfaces and type aliases to be defined under tests", () => {
-    const testOnly = analyzeTestOnlyType("export interface TestOnlyT { readonly value: string; }", "import type { TestOnlyT } from '../src/types'; export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, (value: TestOnlyT) => {}); }");
+    const testOnly = analyzeTestOnlyType("export interface TestOnlyT { readonly value: string; }", "import type { TestOnlyT } from '../src/types'; export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, (value: TestOnlyT) => {}); }");
     expect(testOnly.filter(item => item.code === "UBGCC0011")).toHaveLength(1);
-    const shared = analyzeTestOnlyType("export interface SharedT { readonly value: string; } export const value: SharedT = { value: 'production' };", "import type { SharedT } from '../src/types'; export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, (value: SharedT) => {}); }");
+    const shared = analyzeTestOnlyType("export interface SharedT { readonly value: string; } export const value: SharedT = { value: 'production' };", "import type { SharedT } from '../src/types'; export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, (value: SharedT) => {}); }");
     expect(shared.filter(item => item.code === "UBGCC0011")).toEqual([]);
     const disabled = parseCleanCodePolicy('{\"requireTestOnlyTypesInsideTests\":false}', defaultPolicy);
-    expect(analyzeTestOnlyType("export type TestOnlyT = string;", "import type { TestOnlyT } from '../src/types'; export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, (value: TestOnlyT) => {}); }", disabled).filter(item => item.code === "UBGCC0011")).toEqual([]);
+    expect(analyzeTestOnlyType("export type TestOnlyT = string;", "import type { TestOnlyT } from '../src/types'; export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, (value: TestOnlyT) => {}); }", disabled).filter(item => item.code === "UBGCC0011")).toEqual([]);
   });
 
   it("does not treat types from declaration files as project-owned test-only types", () => {
@@ -167,7 +285,7 @@ describe("BuildGates", () => {
   });
 
   it("requires test files to be beneath a test or tests directory that is a sibling of src", () => {
-    const source = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
+    const source = "export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', text: 'A prompt.' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
     expect(analyzeCase(source, "outside.case.ts").filter(item => item.code === "UBGCC0010")).toHaveLength(1);
     expect(analyzeCase(source, "tests/nested.case.ts").filter(item => item.code === "UBGCC0010")).toEqual([]);
     expect(analyzeCase(source, "test/nested.case.ts").filter(item => item.code === "UBGCC0010")).toEqual([]);
@@ -177,22 +295,41 @@ describe("BuildGates", () => {
   });
 
   it("requires one imported test case per case module with prompt provenance metadata", () => {
-    const valid = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', history: [{ when: '2026/11/15 09:35', text: 'Add a test for this behavior.' }] } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
+    const valid = "export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', history: [{ when: '2026/11/15 09:35', text: 'Add a test for this behavior.' }] } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
     expect(analyzeCase(valid).filter(item => item.code === "UBGCC0009")).toEqual([]);
-    const unavailable = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'unavailable', reason: 'The test predates prompt provenance.', history: [] } }; export const registerCase = (): void => { it(TEST_CASE_METADATA.title, () => {}); };";
+    const unavailable = "export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'unavailable', reason: 'The test predates prompt provenance.', history: [] } }; export const registerCase = (): void => { it(TEST_CASE_METADATA.title, () => {}); };";
     expect(analyzeCase(unavailable).filter(item => item.code === "UBGCC0009")).toEqual([]);
-    const history = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', old: 'Existing description', history: [{ when: '2026/11/15 09:35', text: 'Original request' }] } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
+    const history = "export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', old: 'Existing description', history: [{ when: '2026/11/15 09:35', text: 'Original request' }] } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
     expect(analyzeCase(history).filter(item => item.code === "UBGCC0009")).toEqual([]);
-    const invalidHistory = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', old: 'Existing description', history: [{ when: '', text: 'Original request' }] } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
+    const invalidHistory = "export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', old: 'Existing description', history: [{ when: '', text: 'Original request' }] } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
     expect(analyzeCase(invalidHistory).filter(item => item.code === "UBGCC0009")).toHaveLength(1);
-    const oldOnly = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', old: 'Archived text only' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
+    const oldOnly = "export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available', old: 'Archived text only' } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
     expect(analyzeCase(oldOnly).filter(item => item.code === "UBGCC0009")).toHaveLength(1);
     expect(analyzeCase("test('direct case', () => {});", "diagram.test.ts").filter(item => item.code === "UBGCC0009")).toHaveLength(1);
-    const invalidCase = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available' } }; export function registerCase(): void { test('different title', () => {}); test('another', () => {}); }";
+    const invalidCase = "export const TEST_CASE_METADATA = { title: 'case title', testType: 'internalApi', prompt: { availability: 'available' } }; export function registerCase(): void { test('different title', () => {}); test('another', () => {}); }";
     expect(analyzeCase(invalidCase).filter(item => item.code === "UBGCC0009")).toHaveLength(1);
-    expect(analyzeCase("export function registerCase(): void { test('case title', () => {}); }").filter(item => item.code === "UBGCC0009")).toHaveLength(1);
+    const missingMetadata: GateDiagnostic[] = analyzeCase("export function registerCase(): void { test('case title', () => {}); }").filter(item => item.code === "UBGCC0009");
+    expect(missingMetadata).toHaveLength(1);
+    expect(missingMetadata[0]?.message).toContain("testType");
+    expect(missingMetadata[0]?.message).toContain("vscodeHostIntegration");
     const disabled = parseCleanCodePolicy('{\"requireTestCaseModules\":false}', defaultPolicy);
     expect(analyzeCase("test('direct case', () => {});", "diagram.test.ts", disabled).filter(item => item.code === "UBGCC0009")).toEqual([]);
+  });
+  it("requires a test type and explains how to choose among the supported categories", () => {
+    const source = "export const TEST_CASE_METADATA = { title: 'case title', prompt: { availability: 'available', history: [{ when: '2026/11/15 09:35', text: 'Add a test for this behavior.' }] } }; export function registerCase(): void { test(TEST_CASE_METADATA.title, () => {}); }";
+    const diagnostics: GateDiagnostic[] = analyzeCase(source).filter(item => item.code === "UBGCC0009");
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.message).toContain("testType");
+    expect(diagnostics[0]?.message).toContain("webapi");
+    expect(diagnostics[0]?.message).toContain("internalApi");
+    expect(diagnostics[0]?.message).toContain("playwright");
+    expect(diagnostics[0]?.message).toContain("vscodeApiMock");
+    expect(diagnostics[0]?.message).toContain("vscodeHostIntegration");
+    expect(diagnostics[0]?.message).toContain("HTTP or Web API request/response sequences");
+    expect(diagnostics[0]?.message).toContain("direct calls to internal classes or APIs");
+    expect(diagnostics[0]?.message).toContain("browser UI automation");
+    expect(diagnostics[0]?.message).toContain("mocked VS Code API behavior");
+    expect(diagnostics[0]?.message).toContain("isolated VS Code Extension Host integration");
   });
   it("requires aliases for ReturnType inside defineTypes type arguments", () => {
     const source = "type ResultT = ReturnType<typeof factory>; type Config = ReturnType<typeof defineTypes<{ A: { archetype: ReturnType<typeof factory>; nested: Array<ReturnType<typeof factory>> } }>>; defineTypes<{ B: ReturnType<typeof factory> }>({}); type Outside = ReturnType<typeof factory>; type Other = ReturnType<typeof other<{ x: ReturnType<typeof factory> }>>;";
@@ -201,9 +338,9 @@ describe("BuildGates", () => {
     expect(errors.every(item => item.message.includes("type alias"))).toBe(true);
     const disabled = parseCleanCodePolicy('{\"requireDefineTypesReturnTypeAlias\":false}', defaultPolicy);
     expect(analyze(source, disabled).filter(item => item.code === "UBGCC0005")).toEqual([]);
-    expect(parseCleanCodePolicy('{}', defaultPolicy).requireDefineTypesReturnTypeAlias).toBe(true);
-    expect(parseCleanCodePolicy('{}', defaultPolicy).requireQualifiedTypeofAlias).toBe(true);
-    expect(parseCleanCodePolicy('{\"requireQualifiedTypeofAlias\":false}', defaultPolicy).requireQualifiedTypeofAlias).toBe(false);
+    expect(parseCleanCodePolicy('{}', defaultPolicy).requireDefineTypesReturnTypeAlias).toBe("enabled");
+    expect(parseCleanCodePolicy('{}', defaultPolicy).requireQualifiedTypeofAlias).toBe("enabled");
+    expect(parseCleanCodePolicy('{\"requireQualifiedTypeofAlias\":false}', defaultPolicy).requireQualifiedTypeofAlias).toBe("disabled");
     expect(() => parseCleanCodePolicy('{\"requireDefineTypesReturnTypeAlias\":\"false\"}', defaultPolicy)).toThrow();
   });
 
@@ -217,7 +354,7 @@ describe("BuildGates", () => {
     expect(analyze(source).filter(item => item.code === "UBGCC0004")).toHaveLength(4);
     const disabled = parseCleanCodePolicy('{\"requireQualifiedTypeofAlias\":false}', defaultPolicy);
     expect(analyze(source, disabled).filter(item => item.code === "UBGCC0004")).toEqual([]);
-    expect(parseCleanCodePolicy('{}', defaultPolicy).requireQualifiedTypeofAlias).toBe(true);
+    expect(parseCleanCodePolicy('{}', defaultPolicy).requireQualifiedTypeofAlias).toBe("enabled");
     expect(() => parseCleanCodePolicy('{\"requireQualifiedTypeofAlias\":\"false\"}', defaultPolicy)).toThrow();
   });
   it("requires interface properties to occupy separate lines by default", () => {
@@ -301,7 +438,7 @@ describe("BuildGates", () => {
     const source = "// The example has two same-line members, so its formatting finding must follow the category switch.\ninterface Example { a: string; b: number }";
     expect(analyze(source, parseCleanCodePolicy('{"interfaceFieldPerLine":false}', defaultPolicy)).filter(item => item.code === "UBGCC0003")).toEqual([]);
     expect(analyze(source, parseCleanCodePolicy('{"interfaceFieldPerLine":true}', defaultPolicy)).filter(item => item.code === "UBGCC0003")).toHaveLength(1);
-    expect(parseCleanCodePolicy('{}', defaultPolicy).interfaceFieldPerLine).toBe(true);
+    expect(parseCleanCodePolicy('{}', defaultPolicy).interfaceFieldPerLine).toBe("enabled");
     expect(() => parseCleanCodePolicy('{"interfaceFieldPerLine":"false"}', defaultPolicy)).toThrow();
   });
 
@@ -350,15 +487,18 @@ describe("BuildGates", () => {
     expect(command().status).toBe(0);
   });
 
-  it("requires all category files and all configured category fields", () => {
-    // Each category has its own complete schema; missing settings and shared category files must fail configuration.
+  it("defaults missing gate flags to enabled and warns while still validating other settings", () => {
+    // Missing Boolean flags must not silently disable a gate: enable the gate, warn, and continue validating non-flag settings.
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "buildgates-manifest-validation-"));
     directories.push(directory);
     writeCliConfiguration(directory);
     const manifestPath: string = path.join(directory, "active-buildgates.json");
-    expect(parseManifest(manifestPath).requireModuleLevelFunctions).toBe(true);
-    fs.writeFileSync(path.join(directory, "security.json"), '{"requireNullishJustification":true,"minimumJustificationCharacters":120,"nullishJustificationMarker":"UNTRUST-ALLOW-NULLISH:","enforceMemberState":true,"memberPrefix":""}');
-    expect(() => parseManifest(manifestPath)).toThrow("missing required field");
+    expect(parseManifest(manifestPath).requireModuleLevelFunctions).toBe("enabled");
+    const warning: ReturnType<typeof vi.spyOn> = vi.spyOn(console, "warn").mockImplementation((): void => undefined);
+    fs.writeFileSync(path.join(directory, "security.json"), '{"requireNullishJustification":true,"minimumJustificationCharacters":120,"nullishJustificationMarker":"UNTRUST-ALLOW-NULLISH:","enforceMemberState":true,"memberPrefix":"","detectSupersetTypes":true}');
+    expect(parseManifest(manifestPath).disallowDynamicObjectAccess).toBe("enabled");
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("missing gate flag 'disallowDynamicObjectAccess'; defaulting to true."));
+    warning.mockRestore();
     fs.copyFileSync(path.resolve("security.example.json"), path.join(directory, "security.json"));
     fs.writeFileSync(manifestPath, JSON.stringify({ apiBans: "api-bans.json", security: "api-bans.json", cleanCode: "clean-code.json", logging: "logging.json", compiler: "compiler.json" }));
     expect(() => parseManifest(manifestPath)).toThrow("own JSON file");
@@ -471,7 +611,7 @@ describe("BuildGates", () => {
   });
 
   it("requires explicitly enabled nullability compiler options when configured", () => {
-    const policy = { ...defaultPolicy, requireStrictNullChecks: true, requireExactOptionalPropertyTypes: true };
+    const policy = { ...defaultPolicy, requireStrictNullChecks: "enabled" as const, requireExactOptionalPropertyTypes: "enabled" as const };
     const disabled = analyzeCompilerOptions("tsconfig.json", { strict: false, strictNullChecks: false, exactOptionalPropertyTypes: false }, policy);
     expect(disabled.filter(item => item.code === "UBGCFG0001" || item.code === "UBGCFG0002")).toHaveLength(2);
     expect(analyzeCompilerOptions("tsconfig.json", { strict: true, exactOptionalPropertyTypes: true }, policy)).toEqual([]);
@@ -569,6 +709,37 @@ function analyze(source: string, policy = defaultPolicy, declarations = "") {
   fs.writeFileSync(fileName, declarations + "\n" + source);
   const program = ts.createProgram([fileName], { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, strict: true });
   return analyzeProgram(program, policy);
+}
+
+function assertionTestFile(assertionLine: string): string {
+  return `interface ArticleT { path: string; }
+interface ApiT { token: string; }
+interface StateT { getValue(): number; }
+interface SkillArchiveT { equals(other: SkillArchiveT): boolean; }
+interface SkillT { archive: SkillArchiveT; }
+declare const article: ArticleT;
+declare const api: ApiT;
+declare const oldToken: string;
+declare const packageModel: unknown;
+declare const myState: StateT;
+declare const skill: SkillT;
+declare const key: string;
+declare function assert(value: unknown): void;
+declare namespace assert {
+  function equal(actual: unknown, expected: unknown): void;
+  function notStrictEqual(actual: unknown, expected: unknown): void;
+}
+declare function assertExists(value: unknown): void;
+declare function expect(value: unknown): { toBe(expected: unknown): void; toEqual(expected: unknown): void; };
+declare function isSafeTestFlowPath(value: string): boolean;
+declare function readPublishedSkill(skillKey: string): SkillT;
+declare class ApiPackage {}
+declare class TestFlowPath {
+  static isSafe(value: string): boolean;
+}
+function assertionTest(): void {
+  ${assertionLine}
+}`;
 }
 
 function analyzeCase(source: string, fileBaseName = "sample.case.ts", policy = defaultPolicy) {

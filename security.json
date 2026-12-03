@@ -6,5 +6,6 @@
   "memberPrefix": "",
   "disallowDynamicObjectAccess": true,
   "disallowObjectComposition": true,
-  "requireMapInsteadOfRecord": true
+  "requireMapInsteadOfRecord": true,
+  "detectSupersetTypes": true
 }

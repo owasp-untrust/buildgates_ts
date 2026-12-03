@@ -1,0 +1,6 @@
+interface Task {
+  status: "pending" | "running" | "completed";
+  id: string;
+  description: string;
+  priority?: number;
+}

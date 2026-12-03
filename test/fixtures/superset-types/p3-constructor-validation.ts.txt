@@ -1,0 +1,17 @@
+class DataSource {
+  constructor(
+    readonly kind: "local" | "remote",
+    readonly filepath?: string,
+    readonly url?: string
+  ) {
+    if (kind === "local" &&
+        (filepath === undefined || url !== undefined)) {
+      throw new Error("Invalid local source");
+    }
+
+    if (kind === "remote" &&
+        (url === undefined || filepath !== undefined)) {
+      throw new Error("Invalid remote source");
+    }
+  }
+}

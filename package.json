@@ -1,6 +1,6 @@
 {
   "name": "@untrust/buildgates",
-  "version": "0.5.6",
+  "version": "0.5.12",
   "private": true,
   "type": "module",
   "engines": {
@@ -17,15 +17,14 @@
     "security.example.json",
     "clean-code.example.json",
     "logging.example.json",
-    "compiler.example.json"
+    "compiler.example.json",
+    "messages.json"
   ],
   "scripts": {
     "check:gates": "tsc -p tsconfig.json && node dist/cli.js --project tsconfig.json --config active-buildgates.json",
     "build": "npm run check:gates && tsc -p tsconfig.json",
-    "test": "npm run build && vitest run --testTimeout 15000",
-    "prepack": "npm version patch --no-git-tag-version",
-    "postpack": "node ./scripts/rename-packed-artifact.js",
-    "package:release": "npm run build && npm pack --pack-destination .artifacts"
+    "test": "npm run build && vitest run --pool=threads --poolOptions.threads.singleThread --testTimeout 15000",
+    "package:release": "npm version patch --no-git-tag-version && npm run build && npm pack --ignore-scripts --pack-destination .artifacts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

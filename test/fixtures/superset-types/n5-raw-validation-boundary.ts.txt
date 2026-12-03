@@ -1,0 +1,22 @@
+interface RawRequest {
+  type?: unknown;
+  id?: unknown;
+  scanPath?: unknown;
+  prompt?: unknown;
+}
+
+interface ScanRequest {
+  type: "scan";
+  id: string;
+  scanPath: string;
+}
+
+interface ChatRequest {
+  type: "chat";
+  id: string;
+  prompt: string;
+}
+
+type ValidatedRequest = ScanRequest | ChatRequest;
+
+declare function validate(input: RawRequest): ValidatedRequest;

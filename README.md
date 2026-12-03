@@ -33,6 +33,8 @@
 - `UBGCC0018`: local arrow functions longer than the configured line limit are extracted to module-level functions. Direct callbacks passed to `test()` are exempt. Callbacks passed directly to methods named `on` or `on` followed by an uppercase letter, plus timer callbacks passed to `setTimeout`, `setInterval`, or `setImmediate`, use the same separate, larger configurable line limit; names such as `one`, `onto`, and `onion` do not qualify. Retaining a longer local arrow is strongly discouraged. Only use the escape hatch if there is no way to extract the code to a module-level function. If an exception is necessary, its comment must follow the escape-hatch comment requirements: immediately precede the arrow, list exactly the captured local variables, and give a specific reason why extraction to a module-level or class-level function taking those variables as parameters is unsuitable. Use `// UNTRUST-ALLOW-LOCAL-ARROW: [capturedName, otherCapture] Why extraction to a module-level or class-level function taking these variables as parameters is unsuitable: <specific reason of at least 120 characters>`. The gate resolves captured local variables and requires the listed names to match exactly, with no missing or unused names. “It is clearer here” is not a sufficient reason.
 - `UBGCC0019`: chained or nested ternary expressions are forbidden; split the decision into named intermediate variables or `if`/`else` branches.
 - `UBGCC0020`: a fully annotated variable-bound arrow function must not repeat its function type on the variable.
+- `UBGCC0021` and `UBGCC0022`: named object types with fields should use interfaces; long anonymous object shapes should use a specific named interface.
+- `UBGCC0023`: test assertions accept constants, variables, and zero-argument method calls; assign computed results to a meaningful local `const` first.
 
 ### Logging and reliability — `UBGLOG####`
 
@@ -60,11 +62,11 @@ Pass an `active-buildgates.json` manifest to `--config`. It must reference one d
 }
 ~~~
 
-The `*.example.json` files in this package provide a complete starter set. Boolean rule switches are explicit and enabled by default. The clean-code configuration also sets `maxLocalArrowLines` (default `4`) and `maxEventListenerArrowLines` (default `7`, shared by event listener and timer callbacks). Every category file must include its recognized fields, and unknown or missing fields fail configuration with `UBGCFG0003`.
+The `*.example.json` files in this package provide a complete starter set. Boolean rule switches default to enabled when omitted and emit a `UBGCFG0004` warning naming the missing flag. Set a flag to `false` explicitly to disable that rule. Missing non-Boolean settings, malformed values, and unknown fields still fail configuration with `UBGCFG0003`. The clean-code configuration also sets `maxLocalArrowLines` (default `4`) and `maxEventListenerArrowLines` (default `7`, shared by event listener and timer callbacks).
 
 - `api-bans.json` controls forbidden calls and imports. The built-in prototype-pollution and object-merging call bans remain active; project entries add additional bans.
-- `security.json` controls nullish justifications, member-state policy, object-key and object-composition rules, and `Record`. It also sets the justification marker/length and optional member prefix.
-- `clean-code.json` contains an on/off switch for each clean-code diagnostic.
+- `security.json` controls nullish justifications, member-state policy, object-key and object-composition rules, and `Record`. It also sets the justification marker/length and optional member prefix. All Boolean gates, including `detectSupersetTypes`, default to `true` with a warning when omitted.
+- `clean-code.json` contains an on/off switch for each clean-code diagnostic, including `requireSimpleTestAssertionValues` for `UBGCC0023`. `testAssertionFunctions` lists assertion call-name patterns; `*` matches any sequence, and defaults to `expect`, `assert.*`, `assert`, and `assert*`. `UBGCC0021` prefers interfaces over named fixed-field object aliases; `UBGCC0022` allows anonymous inline object types only when their compact form is at most 60 characters, otherwise requiring a specific named interface.
 - `logging.json` contains an on/off switch for each logging rule.
 - `compiler.json` controls whether `strictNullChecks` and `exactOptionalPropertyTypes` are required.
 

@@ -21,5 +21,7 @@
   "maxEventListenerArrowLines": 7,
   "disallowChainedTernaries": true,
   "disallowDuplicateArrowTypeAnnotations": true,
-  "preferInterfacesForObjectTypes": true
+  "preferInterfacesForObjectTypes": true,
+  "requireSimpleTestAssertionValues": true,
+  "testAssertionFunctions": ["expect", "assert.*", "assert", "assert*"]
 }

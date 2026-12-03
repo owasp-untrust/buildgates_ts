@@ -1,40 +1,63 @@
-import { defaultPolicy, type ForbiddenCallRule, type ForbiddenImportRule, objectValue, parseCategoryJson, rejectUnknown } from "../policy.js";
+import { defaultPolicy, gateActivation, type ForbiddenCallRule, type ForbiddenImportRule, objectValue, parseCategoryJson, readBoolean, rejectUnknown } from "../policy.js";
 import type { BuildGatesPolicy } from "../policy.js";
+import { logAndThrow } from "../analyzers/shared.js";
 
 export function parseApiBans(text: string, label: string): Partial<BuildGatesPolicy> {
-  const value: Record<string, unknown> = objectValue(parseCategoryJson(text, label), label);
+  const value: Map<string, unknown> = objectValue(parseCategoryJson(text, label), label);
   rejectUnknown(value, ["forbidCalls", "forbidImports", "forbiddenCalls", "forbiddenImports"], label);
   return {
-    forbidCalls: booleanField(value, "forbidCalls", true, label),
-    forbidImports: booleanField(value, "forbidImports", true, label),
-    forbiddenCalls: [...defaultPolicy.forbiddenCalls, ...callRules(value.forbiddenCalls, label)],
-    forbiddenImports: importRules(value.forbiddenImports, label)
+    forbidCalls: gateActivation(readBoolean(value, "forbidCalls", label)),
+    forbidImports: gateActivation(readBoolean(value, "forbidImports", label)),
+    forbiddenCalls: [...defaultPolicy.forbiddenCalls, ...callRules(value.get("forbiddenCalls"), label)],
+    forbiddenImports: importRules(value.get("forbiddenImports"), label)
   };
 }
-function booleanField(value: Record<string, unknown>, key: string, fallback: boolean, label: string): boolean {
-  if (value[key] === undefined) return fallback;
-  if (typeof value[key] !== "boolean") throw new Error(label + ": " + key + " must be a boolean.");
-  return value[key] as boolean;
-}
+
 function callRules(value: unknown, label: string): readonly ForbiddenCallRule[] {
-  if (!Array.isArray(value)) throw new Error(label + ": forbiddenCalls must be an array.");
-  return value.map((entry: unknown, index: number) => {
-    const rule = objectValue(entry, label + ": forbiddenCalls[" + index + "]");
-    rejectUnknown(rule, ["symbol", "message"], label + ": forbiddenCalls[" + index + "]");
-    return { symbol: requiredText(rule.symbol, label, "forbiddenCalls[" + index + "].symbol"), message: requiredText(rule.message, label, "forbiddenCalls[" + index + "].message") };
-  });
+  if (!Array.isArray(value)) logAndThrow(new Error(label + ": forbiddenCalls must be an array."));
+  const rules: ForbiddenCallRule[] = [];
+  for (let index: number = 0; index < value.length; index += 1) rules.push(parseCallRule(value[index], index, label));
+  return rules;
 }
+
+function parseCallRule(entry: unknown, index: number, label: string): ForbiddenCallRule {
+  const rule: Map<string, unknown> = objectValue(entry, label + ": forbiddenCalls[" + index + "]");
+  rejectUnknown(rule, ["symbol", "message"], label + ": forbiddenCalls[" + index + "]");
+  return {
+    symbol: requiredText(rule.get("symbol"), label, "forbiddenCalls[" + index + "].symbol"),
+    message: requiredText(rule.get("message"), label, "forbiddenCalls[" + index + "].message")
+  };
+}
+
 function importRules(value: unknown, label: string): readonly ForbiddenImportRule[] {
-  if (!Array.isArray(value)) throw new Error(label + ": forbiddenImports must be an array.");
-  return value.map((entry: unknown, index: number) => {
-    const rule = objectValue(entry, label + ": forbiddenImports[" + index + "]");
-    rejectUnknown(rule, ["module", "message", "allowPaths"], label + ": forbiddenImports[" + index + "]");
-    const allowPaths: unknown = rule.allowPaths;
-    if (allowPaths !== undefined && (!Array.isArray(allowPaths) || !allowPaths.every((item: unknown) => typeof item === "string"))) throw new Error(label + ": forbiddenImports[" + index + "].allowPaths must be an array of strings.");
-    return { module: requiredText(rule.module, label, "forbiddenImports[" + index + "].module"), message: requiredText(rule.message, label, "forbiddenImports[" + index + "].message"), ...(allowPaths === undefined ? {} : { allowPaths: allowPaths as string[] }) };
-  });
+  if (!Array.isArray(value)) logAndThrow(new Error(label + ": forbiddenImports must be an array."));
+  const rules: ForbiddenImportRule[] = [];
+  for (let index: number = 0; index < value.length; index += 1) rules.push(parseImportRule(value[index], index, label));
+  return rules;
 }
+
+function parseImportRule(entry: unknown, index: number, label: string): ForbiddenImportRule {
+  const rule: Map<string, unknown> = objectValue(entry, label + ": forbiddenImports[" + index + "]");
+  rejectUnknown(rule, ["module", "message", "allowPaths"], label + ": forbiddenImports[" + index + "]");
+  const allowPaths: unknown = rule.get("allowPaths");
+  // UNTRUST-ALLOW-NULLISH: allowPaths is an optional JSON setting; absence means no path exceptions, while a present value must be validated before it is copied.
+  if (allowPaths !== undefined && (!Array.isArray(allowPaths) || !allowPaths.every(isString))) logAndThrow(new Error(label + ": forbiddenImports[" + index + "].allowPaths must be an array of strings."));
+  const moduleName: string = requiredText(rule.get("module"), label, "forbiddenImports[" + index + "].module");
+  const message: string = requiredText(rule.get("message"), label, "forbiddenImports[" + index + "].message");
+  // UNTRUST-ALLOW-NULLISH: An omitted allowPaths setting means the caller gave no import exceptions, so preserve that absence instead of inventing an empty path list.
+  if (allowPaths === undefined) return { module: moduleName, message };
+  return {
+    module: moduleName,
+    message,
+    allowPaths: allowPaths as string[]
+  };
+}
+
+function isString(value: unknown): boolean {
+  return typeof value === "string";
+}
+
 function requiredText(value: unknown, label: string, field: string): string {
-  if (typeof value !== "string" || value.trim().length === 0) throw new Error(label + ": " + field + " must be a non-empty string.");
+  if (typeof value !== "string" || value.trim().length === 0) logAndThrow(new Error(label + ": " + field + " must be a non-empty string."));
   return value;
 }

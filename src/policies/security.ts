@@ -1,22 +1,24 @@
-import { objectValue, parseCategoryJson, readBoolean, readPositiveInteger, rejectUnknown } from "../policy.js";
+import { gateActivation, objectValue, parseCategoryJson, readBoolean, readPositiveInteger, rejectUnknown } from "../policy.js";
 import type { BuildGatesPolicy } from "../policy.js";
+import { logAndThrow } from "../analyzers/shared.js";
 
 export function parseSecurity(text: string, label: string): Partial<BuildGatesPolicy> {
-  const value: Record<string, unknown> = objectValue(parseCategoryJson(text, label), label);
-  const fields: readonly string[] = ["requireNullishJustification", "minimumJustificationCharacters", "nullishJustificationMarker", "enforceMemberState", "memberPrefix", "disallowDynamicObjectAccess", "disallowObjectComposition", "requireMapInsteadOfRecord"];
+  const value: Map<string, unknown> = objectValue(parseCategoryJson(text, label), label);
+  const fields: readonly string[] = ["requireNullishJustification", "minimumJustificationCharacters", "nullishJustificationMarker", "enforceMemberState", "memberPrefix", "disallowDynamicObjectAccess", "disallowObjectComposition", "requireMapInsteadOfRecord", "detectSupersetTypes"];
   rejectUnknown(value, fields, label);
-  const marker: unknown = value.nullishJustificationMarker;
-  if (typeof marker !== "string" || marker.trim().length === 0) throw new Error(label + ": nullishJustificationMarker must be a non-empty string.");
-  const prefix: unknown = value.memberPrefix;
-  if (typeof prefix !== "string") throw new Error(label + ": memberPrefix must be a string.");
+  const marker: unknown = value.get("nullishJustificationMarker");
+  if (typeof marker !== "string" || marker.trim().length === 0) logAndThrow(new Error(label + ": nullishJustificationMarker must be a non-empty string."));
+  const prefix: unknown = value.get("memberPrefix");
+  if (typeof prefix !== "string") logAndThrow(new Error(label + ": memberPrefix must be a string."));
   return {
-    requireNullishJustification: readBoolean(value, "requireNullishJustification", label),
+    requireNullishJustification: gateActivation(readBoolean(value, "requireNullishJustification", label)),
     minimumJustificationCharacters: readPositiveInteger(value, "minimumJustificationCharacters", label),
     nullishJustificationMarker: marker,
-    enforceMemberState: readBoolean(value, "enforceMemberState", label),
+    enforceMemberState: gateActivation(readBoolean(value, "enforceMemberState", label)),
     memberPrefix: prefix,
-    disallowDynamicObjectAccess: readBoolean(value, "disallowDynamicObjectAccess", label),
-    disallowObjectComposition: readBoolean(value, "disallowObjectComposition", label),
-    requireMapInsteadOfRecord: readBoolean(value, "requireMapInsteadOfRecord", label)
+    disallowDynamicObjectAccess: gateActivation(readBoolean(value, "disallowDynamicObjectAccess", label)),
+    disallowObjectComposition: gateActivation(readBoolean(value, "disallowObjectComposition", label)),
+    requireMapInsteadOfRecord: gateActivation(readBoolean(value, "requireMapInsteadOfRecord", label)),
+    detectSupersetTypes: gateActivation(readBoolean(value, "detectSupersetTypes", label))
   };
 }

@@ -1,0 +1,26 @@
+interface BaseRequest<T extends string> {
+  type: T;
+  id: string;
+}
+
+interface ProjectRequest<T extends string>
+  extends BaseRequest<T> {
+  projectName: string;
+}
+
+interface ScanRequest extends ProjectRequest<"scan"> {
+  scanPath: string;
+}
+
+interface ChatRequest extends ProjectRequest<"chat"> {
+  prompt: string;
+}
+
+interface CancelRequest extends BaseRequest<"cancel"> {
+  targetId: string;
+}
+
+type Request =
+  | ScanRequest
+  | ChatRequest
+  | CancelRequest;

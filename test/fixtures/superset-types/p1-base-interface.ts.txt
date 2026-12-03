@@ -1,0 +1,17 @@
+interface Request {
+  type: "scan" | "chat";
+  id: string;
+  projectName: string;
+  scanPath?: string;
+  prompt?: string;
+}
+
+interface ScanRequest extends Request {
+  type: "scan";
+  scanPath: string;
+}
+
+interface ChatRequest extends Request {
+  type: "chat";
+  prompt: string;
+}

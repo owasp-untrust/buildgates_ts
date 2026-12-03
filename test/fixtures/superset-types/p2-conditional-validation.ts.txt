@@ -1,0 +1,17 @@
+type Payment = {
+  method: "card" | "bank";
+  amount: number;
+  cardNumber?: string;
+  bankAccount?: string;
+};
+
+function isValid(payment: Payment): boolean {
+  switch (payment.method) {
+    case "card":
+      return payment.cardNumber !== undefined &&
+             payment.bankAccount === undefined;
+    case "bank":
+      return payment.bankAccount !== undefined &&
+             payment.cardNumber === undefined;
+  }
+}
